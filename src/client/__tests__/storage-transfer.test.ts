@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createServer, type RequestListener } from 'node:http';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
-import { createHash } from 'node:crypto';
 import { Agent } from 'undici';
 import { StorageTransferClient } from '../storage-transfer.js';
 
@@ -18,12 +17,6 @@ async function serve(handler: RequestListener): Promise<StorageTransferClient> {
 }
 afterEach(async () => { for (const fn of cleanup.splice(0)) await fn(); });
 
-async function collect(stream: AsyncIterable<Buffer>): Promise<Buffer> {
-  const chunks = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  return Buffer.concat(chunks);
-}
-
 describe('storage wire contract (loopback only)', () => {
   it('preserves an opaque ID through URL encoding and uses token auth', async () => {
     let url = '', auth = '';
@@ -36,68 +29,44 @@ describe('storage wire contract (loopback only)', () => {
     expect(auth).toBe('PVEAPIToken=test');
   });
 
-  it('checks the generated volume ID against the storage content listing', async () => {
-    let path = '';
-    const client = await serve((req,res) => {
-      path = req.url!; res.writeHead(200,{'content-type':'application/json'});
-      res.end(JSON.stringify({data:[{volid:'pbs:iso/existing.iso'}]}));
-    });
-    await client.assertUploadAvailable(target,'iso','new.iso',AbortSignal.timeout(5000));
-    await expect(client.assertUploadAvailable(target,'iso','existing.iso',AbortSignal.timeout(5000))).rejects.toThrow('already exists');
-    expect(path).toBe('/api2/json/nodes/lab/storage/pbs/content?content=iso');
-  });
-
-  it('emits a known-length multipart POST, ordered fields and exact file bytes', async () => {
-    const data = Buffer.from([0, 255, 13, 10, 42]);
-    const sha256 = createHash('sha256').update(data).digest('hex');
-    let raw = Buffer.alloc(0), length = '', mime = '', url = '', method = '', chunked: string | undefined;
-    const client = await serve(async (req, res) => {
-      const chunks = []; for await (const chunk of req) chunks.push(chunk);
-      raw = Buffer.concat(chunks); length = req.headers['content-length']!; mime = req.headers['content-type']!;
-      chunked = req.headers['transfer-encoding']; url = req.url!; method = req.method!;
-      res.writeHead(200, {'content-type':'application/json'}); res.end('{"data":"UPID:lab:123:"}');
-    });
-    const upid = await client.upload({ ...target, content:'iso', filename:'probe.iso', size:data.length, sha256,
-      bytes:(async function* (): AsyncGenerator<Uint8Array> { yield data.subarray(0,2); yield data.subarray(2); })(),
-    }, AbortSignal.timeout(5000));
-    expect(upid).toBe('UPID:lab:123:'); expect(method).toBe('POST');
-    expect(url).toBe('/api2/json/nodes/lab/storage/pbs/upload');
-    expect(chunked).toBeUndefined(); expect(Number(length)).toBe(raw.length);
-    const boundary = mime.split('boundary=')[1];
-    const text = raw.toString('latin1');
-    expect(text.split(`--${boundary}`).slice(1,-1).map(part => part.match(/name="([^"]+)"/)?.[1]))
-      .toEqual(['content','checksum-algorithm','checksum','filename']);
-    expect(text).toContain(sha256); expect(text).toContain(`filename="probe.iso"\r\nContent-Type: application/octet-stream\r\n\r\n${data.toString('latin1')}\r\n--${boundary}--`);
-  });
-
-  it('reads binary (not JSON) without Content-Length, checking the running byte limit', async () => {
+  it('reads a file without Content-Length, checking the running byte limit', async () => {
     const payload = Buffer.from([123,255,0,33]);
-    const client = await serve((_req, res) => {
+    let url = '';
+    const client = await serve((req, res) => {
+      url = req.url!;
       res.writeHead(200, {'content-type':'application/octet-stream',connection:'close'});
       res.write(payload.subarray(0,2)); res.end(payload.subarray(2));
     });
-    expect(await collect(client.download(target,false,4,AbortSignal.timeout(5000)))).toEqual(payload);
-    await expect(collect(client.download(target,false,3,AbortSignal.timeout(5000)))).rejects.toThrow('byte limit');
+    expect(await client.readFile(target,4,AbortSignal.timeout(5000))).toEqual(payload);
+    expect(url).toBe('/api2/json/nodes/lab/storage/pbs/file-restore/download?volume=pbs%3Abackup%2Fvm%2F100%2Ft&filepath=%2F%2B8%3D&tar=0');
+    await expect(client.readFile(target,3,AbortSignal.timeout(5000))).rejects.toThrow('larger than the 3-byte limit');
+  });
+
+  it('refuses a file whose Content-Length is over the limit before reading the body', async () => {
+    const client = await serve((_req, res) => {
+      res.writeHead(200, {'content-type':'application/octet-stream','content-length':10}); res.end('0123456789');
+    });
+    await expect(client.readFile(target,5,AbortSignal.timeout(5000))).rejects.toThrow('larger than the 5-byte limit');
   });
 
   it.each([['application/json','identity'],['application/octet-stream','gzip']])('rejects unexpected binary headers %s/%s', async (mime,encoding) => {
     const client = await serve((_req, res) => { res.writeHead(200, {'content-type':mime,'content-encoding':encoding}); res.end('{}'); });
-    await expect(collect(client.download(target,false,10,AbortSignal.timeout(5000)))).rejects.toThrow('Unexpected storage API response');
+    await expect(client.readFile(target,10,AbortSignal.timeout(5000))).rejects.toThrow('Unexpected storage API response');
   });
 
   it('aborts an in-flight download', async () => {
     const client = await serve((_req,res) => { res.writeHead(200,{'content-type':'application/octet-stream'}); res.write('x'); });
     const controller = new AbortController();
-    const stream = client.download(target,false,10,controller.signal);
-    expect((await stream.next()).value).toEqual(Buffer.from('x'));
-    controller.abort(); await expect(stream.next()).rejects.toThrow();
+    const reading = client.readFile(target,10,controller.signal);
+    setTimeout(() => controller.abort(), 50);
+    await expect(reading).rejects.toThrow();
   });
 
   it('rejects truncated fixed-length binary', async () => {
     const client = await serve((_req,res) => {
       res.writeHead(200,{'content-type':'application/octet-stream','content-length':20,connection:'close'}); res.end('short');
     });
-    await expect(collect(client.download(target,false,100,AbortSignal.timeout(5000)))).rejects.toThrow();
+    await expect(client.readFile(target,100,AbortSignal.timeout(5000))).rejects.toThrow();
   });
 
   it('never follows redirects', async () => {

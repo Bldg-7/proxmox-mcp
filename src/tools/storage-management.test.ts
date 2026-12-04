@@ -13,13 +13,13 @@ import {
   createStorage,
   updateStorage,
   deleteStorage,
-  uploadToStorage,
   downloadUrlToStorage,
   listStorageContent,
   deleteStorageContent,
   listFileRestore,
   downloadFileRestore,
   pruneBackups,
+  MAX_RESTORE_TEXT_BYTES,
 } from './storage-management.js';
 
 describe('listStorageConfig', () => {
@@ -135,41 +135,6 @@ describe('deleteStorage', () => {
 
     expect(result.isError).toBe(false);
     expect(client.request).toHaveBeenCalledWith('/storage/backup-nfs', 'DELETE');
-  });
-});
-
-describe('uploadToStorage', () => {
-  let client: ReturnType<typeof createMockProxmoxClient>;
-
-  beforeEach(() => {
-    client = createMockProxmoxClient();
-  });
-
-  it('requires elevated permissions', async () => {
-    const config = createTestConfig({ allowElevated: false });
-
-    const result = await uploadToStorage(client, config, {
-      request_id: '7cf49d08-8647-439b-88ec-16b154c5a3e1',
-      node: 'pve1', storage: 'local', content: 'iso', filename: 'ubuntu.iso',
-    });
-
-    expect(result.isError).toBe(true);
-  });
-
-  it('fails closed without a local file policy', async () => {
-    const config = createTestConfig({ allowElevated: true });
-    const upload = vi.spyOn(client.storageTransfer, 'upload');
-    const result = await uploadToStorage(client, config, {
-      request_id: '9f4e8485-e3a6-4b8d-8d56-943731aa45d1',
-      node: 'pve1',
-      storage: 'local',
-      content: 'iso',
-      filename: 'ubuntu.iso',
-    });
-
-    expect(result.isError).toBe(true);
-    expect(client.request).not.toHaveBeenCalled();
-    expect(upload).not.toHaveBeenCalled();
   });
 });
 
@@ -298,26 +263,54 @@ describe('listFileRestore', () => {
 
 describe('downloadFileRestore', () => {
   let client: ReturnType<typeof createMockProxmoxClient>;
+  const target = { node: 'pve1', storage: 'pbs', volume: 'pbs:backup/vm/100/2024-01-01T12:00:00Z', filepath: 'L2V0Yy9ob3N0cw==' };
 
   beforeEach(() => {
     client = createMockProxmoxClient();
   });
 
-  it('does not request binary data before local transfer support is enabled', async () => {
-    const config = createTestConfig({ allowElevated: true });
-    const download = vi.spyOn(client.storageTransfer, 'download');
-
-    const result = await downloadFileRestore(client, config, {
-      request_id: '7cf49d08-8647-439b-88ec-16b154c5a3e1',
-      node: 'pve1',
-      storage: 'backup-nfs',
-      volume: 'backup-nfs:backup/vzdump-qemu-100-2024_01_01-12_00_00.vma.zst',
-      filepath: '/etc/hosts',
-    });
-
+  it('requires elevated permissions before reading the backup', async () => {
+    const read = vi.spyOn(client.storageTransfer, 'readFile');
+    const result = await downloadFileRestore(client, createTestConfig({ allowElevated: false }), target);
     expect(result.isError).toBe(true);
-    expect(client.request).not.toHaveBeenCalled();
-    expect(download).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('returns the exact text content as a separate content item', async () => {
+    const text = '\uFEFF127.0.0.1 localhost\n# 한글 comment\n';
+    const read = vi.spyOn(client.storageTransfer, 'readFile').mockResolvedValue(Buffer.from(text, 'utf8'));
+    const result = await downloadFileRestore(client, createTestConfig({ allowElevated: true }), target);
+    expect(result.isError).toBe(false);
+    expect(read).toHaveBeenCalledWith(target, MAX_RESTORE_TEXT_BYTES, expect.any(AbortSignal));
+    expect(result.content).toHaveLength(2);
+    expect(result.content[0].text).toContain(`Size: ${Buffer.byteLength(text)} bytes`);
+    expect(result.content[1].text).toBe(text);
+  });
+
+  it.each([
+    ['NUL bytes', Buffer.from([0x61, 0x00, 0x62])],
+    ['invalid UTF-8', Buffer.from([0xff, 0xfe, 0x41])],
+    ['a zip archive', Buffer.from('PK\u0003\u0004\u0000\u0000', 'latin1')],
+  ])('refuses binary content (%s)', async (_name, bytes) => {
+    vi.spyOn(client.storageTransfer, 'readFile').mockResolvedValue(bytes);
+    const result = await downloadFileRestore(client, createTestConfig({ allowElevated: true }), target);
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain('Not a UTF-8 text file');
+  });
+
+  it('reports the size limit error from the storage client', async () => {
+    vi.spyOn(client.storageTransfer, 'readFile').mockRejectedValue(new Error(`File is larger than the ${MAX_RESTORE_TEXT_BYTES}-byte limit`));
+    const result = await downloadFileRestore(client, createTestConfig({ allowElevated: true }), target);
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain('larger than');
+  });
+
+  it('rejects removed transfer options and display paths', async () => {
+    const read = vi.spyOn(client.storageTransfer, 'readFile');
+    const config = createTestConfig({ allowElevated: true });
+    expect((await downloadFileRestore(client, config, { ...target, request_id: '7cf49d08-8647-439b-88ec-16b154c5a3e1' } as never)).isError).toBe(true);
+    expect((await downloadFileRestore(client, config, { ...target, filepath: '/etc/hosts' })).isError).toBe(true);
+    expect(read).not.toHaveBeenCalled();
   });
 });
 

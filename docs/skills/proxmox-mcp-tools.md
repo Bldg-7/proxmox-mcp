@@ -170,7 +170,7 @@ PROXMOX_SSH_NODE=pve1           # Proxmox node name (required when SSH enabled)
 ```
 1. proxmox_storage_config → Available storage
 2. proxmox_storage_content → Browse content
-3. proxmox_storage_content → Upload ISO/template
+3. proxmox_storage_content → download_url: the node fetches an ISO/template from a URL
 4. proxmox_storage_content → Clean old backups
 ```
 

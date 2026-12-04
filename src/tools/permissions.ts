@@ -165,7 +165,6 @@ export const toolPermissions: ToolPermissions = {
   proxmox_storage_content: {
     list: 'basic',
     list_templates: 'basic',
-    upload: 'elevated',
     download_url: 'elevated',
     delete: 'elevated',
     prune: 'elevated',
@@ -198,7 +197,6 @@ export const toolPermissions: ToolPermissions = {
     update: 'elevated',
     delete: 'elevated',
   },
-  proxmox_file_transfer: { status: 'elevated', cancel: 'elevated' },
   proxmox_file_restore: {
     list: 'elevated',
     download: 'elevated',

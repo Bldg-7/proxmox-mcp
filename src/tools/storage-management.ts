@@ -3,8 +3,6 @@ import type { Config } from '../config/index.js';
 import type { ToolResponse } from '../types/index.js';
 import { formatToolResponse, formatErrorResponse } from '../formatters/index.js';
 import { requireElevated } from '../middleware/index.js';
-import type { TransferJobs } from '../transfers/job-service.js';
-import { requireTransfers } from './file-transfer.js';
 import { formatRestoreListing } from '../formatters/restore-list.js';
 import { validateNodeName, validateStorageName } from '../validators/index.js';
 import {
@@ -17,6 +15,7 @@ import {
   listStorageContentSchema,
   deleteStorageContentSchema,
   listFileRestoreSchema,
+  downloadFileRestoreSchema,
   pruneBackupsSchema,
   fileRestoreSchema,
 } from '../schemas/storage-management.js';
@@ -26,7 +25,6 @@ import type {
   CreateStorageInput,
   UpdateStorageInput,
   DeleteStorageInput,
-  UploadToStorageInput,
   DownloadUrlToStorageInput,
   ListStorageContentInput,
   DeleteStorageContentInput,
@@ -270,25 +268,6 @@ export async function deleteStorage(
 }
 
 /**
- * Upload ISO/template file to storage.
- */
-export async function uploadToStorage(
-  _client: ProxmoxApiClient,
-  config: Config,
-  input: UploadToStorageInput,
-  jobs?: TransferJobs,
-): Promise<ToolResponse> {
-  try {
-    const service = requireTransfers(config, jobs);
-    if (!config.fileTransfer?.uploadRoot) throw new Error('Upload requires PROXMOX_UPLOAD_ROOT');
-    return formatToolResponse(JSON.stringify(service.start({kind:'upload', node:input.node, storage:input.storage,
-      filename:input.filename, content:input.content, requestId:input.request_id, expectedSha256:input.expected_sha256})));
-  } catch (error) {
-    return formatErrorResponse(error as Error, 'Upload to Storage');
-  }
-}
-
-/**
  * Download file from URL to storage.
  */
 export async function downloadUrlToStorage(
@@ -441,19 +420,37 @@ export async function listFileRestore(
   }
 }
 
+/** Largest backup file returned inline. Fits the 60 KiB guest-agent write limit plus some room. */
+export const MAX_RESTORE_TEXT_BYTES = 64 * 1024;
+
 /**
- * Download file from backup.
+ * Read one small text file from a PBS backup and return its content in the response.
+ * Nothing is written to local disk. Binary files and directories are refused.
  */
 export async function downloadFileRestore(
-  _client: ProxmoxApiClient,
+  client: ProxmoxApiClient,
   config: Config,
   input: DownloadFileRestoreInput,
-  jobs?: TransferJobs,
 ): Promise<ToolResponse> {
   try {
-    const service = requireTransfers(config, jobs);
-    return formatToolResponse(JSON.stringify(service.start({kind:'download', node:input.node, storage:input.storage,
-      volume:input.volume, filepath:input.filepath, requestId:input.request_id, tar:input.archive === 'tar.zst', expectedSha256:input.expected_sha256})));
+    requireElevated(config, 'read files inside a PBS backup');
+    const validated = downloadFileRestoreSchema.parse(input);
+    const safeNode = validateNodeName(validated.node);
+    const safeStorage = validateStorageName(validated.storage);
+
+    const bytes = await client.storageTransfer.readFile({ node: safeNode, storage: safeStorage,
+      volume: validated.volume, filepath: validated.filepath }, MAX_RESTORE_TEXT_BYTES, AbortSignal.timeout(120_000));
+    let text: string;
+    try { text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); }
+    catch { text = '\0'; }
+    if (text.includes('\0')) {
+      throw new Error('Not a UTF-8 text file. Binary files and directories cannot be returned; use the Proxmox web UI file restore instead.');
+    }
+
+    const header = `**PBS File Restore Download**\nNode: ${safeNode}\nStorage: ${safeStorage}\n` +
+      `Volume: ${JSON.stringify(validated.volume)}\nFilepath: ${validated.filepath}\nSize: ${bytes.length} bytes\n` +
+      'The next content item is the exact file content.';
+    return { content: [{ type: 'text', text: header }, { type: 'text', text }], isError: false };
   } catch (error) {
     return formatErrorResponse(error as Error, 'Download File Restore');
   }
@@ -532,8 +529,7 @@ export async function handleStorageConfigTool(
 export async function handleStorageContentTool(
   client: ProxmoxApiClient,
   config: Config,
-  input: StorageContentToolInput,
-  jobs?: TransferJobs,
+  input: StorageContentToolInput
 ): Promise<ToolResponse> {
   switch (input.action) {
     case 'list':
@@ -542,8 +538,6 @@ export async function handleStorageContentTool(
       const { listTemplates } = await import('./vm-create.js');
       return listTemplates(client, config, input);
     }
-    case 'upload':
-      return uploadToStorage(client, config, input, jobs);
     case 'download_url':
       return downloadUrlToStorage(client, config, input);
     case 'delete':
@@ -579,15 +573,14 @@ export async function handlePoolTool(
 export async function handleFileRestore(
   client: ProxmoxApiClient,
   config: Config,
-  input: FileRestoreInput,
-  jobs?: TransferJobs,
+  input: FileRestoreInput
 ): Promise<ToolResponse> {
   const validated = fileRestoreSchema.parse(input);
   switch (validated.action) {
     case 'list':
       return listFileRestore(client, config, validated);
     case 'download':
-      return downloadFileRestore(client, config, validated, jobs);
+      return downloadFileRestore(client, config, validated);
     default:
       return formatErrorResponse(
         new Error(`Unknown action: ${(validated as { action: string }).action}`),

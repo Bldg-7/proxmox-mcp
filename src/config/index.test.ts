@@ -8,21 +8,6 @@ import { loadConfig } from './index.js';
 vi.mock('dotenv', () => ({default:{config:vi.fn()}}));
 afterEach(() => vi.unstubAllEnvs());
 
-describe('file transfer opt-in', () => {
-  it('requires literal true, elevated access, private root settings and positive limits', () => {
-    vi.stubEnv('PROXMOX_HOST','example.invalid'); vi.stubEnv('PROXMOX_TOKEN_NAME','test'); vi.stubEnv('PROXMOX_TOKEN_VALUE','dummy');
-    vi.stubEnv('PROXMOX_FILE_TRANSFER_ENABLED','TRUE');
-    expect(loadConfig().fileTransfer).toBeUndefined();
-    vi.stubEnv('PROXMOX_FILE_TRANSFER_ENABLED','true'); vi.stubEnv('PROXMOX_ALLOW_ELEVATED','false');
-    vi.stubEnv('PROXMOX_TRANSFER_ROOT','/managed'); vi.stubEnv('PROXMOX_TRANSFER_JOURNAL_ROOT','/journal');
-    expect(() => loadConfig()).toThrow('PROXMOX_ALLOW_ELEVATED');
-    vi.stubEnv('PROXMOX_ALLOW_ELEVATED','true'); vi.stubEnv('PROXMOX_DOWNLOAD_MAX_BYTES','4junk');
-    expect(() => loadConfig()).toThrow('downloadMaxBytes');
-    vi.stubEnv('PROXMOX_DOWNLOAD_MAX_BYTES','16');
-    expect(loadConfig().fileTransfer).toMatchObject({transferRoot:'/managed',journalRoot:'/journal',downloadMaxBytes:16});
-  });
-});
-
 describe('SSH host key trust', () => {
   let home: string | undefined;
   afterEach(() => { if (home) rmSync(home, { recursive: true, force: true }); home = undefined; });

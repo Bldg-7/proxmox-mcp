@@ -5,6 +5,7 @@ import {
   handleStorageContentTool,
   handlePoolTool,
 } from '../storage-management.js';
+import { storageContentToolSchema } from '../../schemas/storage-management.js';
 
 describe('Storage consolidated tools', () => {
   let client: ReturnType<typeof createMockProxmoxClient>;
@@ -138,6 +139,13 @@ describe('Storage consolidated tools', () => {
 
   // ── proxmox_storage_content ──────────────────────────────────────────
   describe('proxmox_storage_content', () => {
+    it('no longer accepts action=upload (use download_url)', () => {
+      const parsed = storageContentToolSchema.safeParse({
+        action: 'upload', node: 'pve1', storage: 'local', content: 'iso', filename: 'test.iso',
+      });
+      expect(parsed.success).toBe(false);
+    });
+
     it('supports action=list', async () => {
       const config = createTestConfig();
       client.request.mockResolvedValue([
@@ -167,35 +175,6 @@ describe('Storage consolidated tools', () => {
       });
 
       expect(result.isError).toBe(false);
-    });
-
-    it('requires elevated permissions for action=upload', async () => {
-      const config = createTestConfig({ allowElevated: false });
-
-      const result = await handleStorageContentTool(client, config, {
-        action: 'upload', request_id: '7cf49d08-8647-439b-88ec-16b154c5a3e1',
-        node: 'pve1', storage: 'local', content: 'iso', filename: 'test.iso',
-      });
-
-      expect(result.isError).toBe(true);
-      expect(result.content[0].text).toContain('Permission denied');
-    });
-
-    it('rejects action=upload until local file transfers are enabled', async () => {
-      const config = createTestConfig({ allowElevated: true });
-      client.request.mockResolvedValue('UPID:pve1:123');
-
-      const result = await handleStorageContentTool(client, config, {
-        action: 'upload', request_id: '7cf49d08-8647-439b-88ec-16b154c5a3e1',
-        node: 'pve1',
-        storage: 'local',
-        content: 'iso',
-        filename: 'test.iso',
-      });
-
-      expect(result.isError).toBe(true);
-      expect(result.content[0].text).toContain('not enabled');
-      expect(client.request).not.toHaveBeenCalled();
     });
 
     it('requires elevated permissions for action=download_url', async () => {

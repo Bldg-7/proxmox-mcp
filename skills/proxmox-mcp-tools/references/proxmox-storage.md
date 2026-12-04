@@ -79,9 +79,9 @@
 
 #### `proxmox_file_restore`
 
-**Description:** `action=download` starts a PBS file transfer to the MCP server. Poll `proxmox_file_transfer` with the returned local ID.
+**Description:** `action=download` returns the content of one UTF-8 text file (up to 64 KiB) as a second text item. Nothing is written to disk. Binary files, directories and larger files are refused; use the Proxmox web UI for those.
 
-**Permission:** elevated + operator file transfer opt-in
+**Permission:** elevated
 
 **Parameters:**
 
@@ -89,11 +89,8 @@
 |------|------|----------|-------------|
 | `node` | string | Yes | Node name |
 | `storage` | string | Yes | Storage identifier |
-| `volume` | string | Yes | Backup volume identifier |
-| `filepath` | string | Yes | Opaque base64 ID from a PBS listing |
-| `request_id` | UUID | Yes | Reuse for retries of this request |
-| `archive` | enum | No | Directory format: zip (default) or tar.zst |
-| `expected_sha256` | string | No | Expected digest of received bytes |
+| `volume` | string | Yes | PBS snapshot identifier |
+| `filepath` | string | Yes | Opaque base64 ID of a file from a PBS listing |
 
 ---
 
@@ -239,7 +236,7 @@
 
 #### `proxmox_file_restore`
 
-**Description:** `action=list` browses a PBS snapshot; local transfer opt-in not required
+**Description:** `action=list` browses a PBS snapshot
 
 **Permission:** elevated
 
@@ -342,29 +339,6 @@
 | `options` | unknown | No | - |
 | `delete` | unknown | No | - |
 | `digest` | unknown | No | - |
-
----
-
-#### `proxmox_storage_content`
-
-**Description:** `action=upload` starts a local ISO/template transfer (requires elevated permissions and operator opt-in)
-
-**Permission:** elevated
-
-**Parameters:**
-
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `node` | string | Yes | Node name |
-| `storage` | string | Yes | Storage identifier |
-| `content` | enum | Yes | iso or vztmpl |
-| `filename` | string | Yes | Approved basename under the configured upload root |
-| `request_id` | UUID | Yes | Client-generated ID; reuse for retries |
-| `expected_sha256` | string | No | Expected SHA-256 of the upload snapshot |
-
-#### `proxmox_file_transfer`
-
-Elevated + operator opt-in. Call with `action=status` or `action=cancel` and `id` (local UUID, **not** UPID). For `submitted` uploads check the returned UPID with `proxmox_node_task get`. `received` downloads return artifact metadata, never file bytes. Do not automatically retry `remote_outcome_unknown` with a new request ID.
 
 ---
 

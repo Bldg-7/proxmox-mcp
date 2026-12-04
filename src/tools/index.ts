@@ -166,7 +166,6 @@ export {
   createStorage,
   updateStorage,
   deleteStorage,
-  uploadToStorage,
   downloadUrlToStorage,
   listStorageContent,
   deleteStorageContent,

@@ -79,9 +79,9 @@
 
 #### `proxmox_file_restore`
 
-**Description:** Download a file from backup
+**Description:** `action=download` returns the content of one UTF-8 text file (up to 64 KiB) as a second text item. Nothing is written to disk. Binary files, directories and larger files are refused; use the Proxmox web UI for those.
 
-**Permission:** basic
+**Permission:** elevated
 
 **Parameters:**
 
@@ -89,8 +89,8 @@
 |------|------|----------|-------------|
 | `node` | string | Yes | Node name |
 | `storage` | string | Yes | Storage identifier |
-| `volume` | string | Yes | Backup volume identifier |
-| `filepath` | string | Yes | File path inside backup |
+| `volume` | string | Yes | PBS snapshot identifier |
+| `filepath` | string | Yes | Opaque base64 ID of a file from a PBS listing |
 
 ---
 
@@ -339,25 +339,6 @@
 | `options` | unknown | No | - |
 | `delete` | unknown | No | - |
 | `digest` | unknown | No | - |
-
----
-
-#### `proxmox_storage_content`
-
-**Description:** Upload ISO/template to storage (requires elevated permissions)
-
-**Permission:** elevated
-
-**Parameters:**
-
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `node` | string | Yes | Node name |
-| `storage` | string | Yes | Storage identifier |
-| `content` | enum | Yes | Upload content type |
-| `filename` | string | Yes | Filename to upload |
-| `checksum` | unknown | No | - |
-| `checksum-algorithm` | unknown | No | - |
 
 ---
 

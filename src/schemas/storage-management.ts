@@ -97,25 +97,6 @@ export const deleteStorageSchema = z.object({
 
 export type DeleteStorageInput = z.input<typeof deleteStorageSchema>;
 
-const requestId = z.string().uuid().describe('Client-generated UUID; reuse for retries of the same request');
-const expectedSha256 = z.string().regex(/^[0-9a-fA-F]{64}$/).optional().describe('Expected SHA-256 hex digest');
-export const transferControlSchema = z.object({
-  action: z.enum(['status', 'cancel']),
-  id: z.string().uuid().describe('Local transfer ID returned by start (not a PVE UPID)'),
-}).strict();
-
-// proxmox_upload_to_storage - Upload file to storage
-export const uploadToStorageSchema = z.object({
-  node: z.string().min(1).describe('Node name'),
-  storage: z.string().min(1).describe('Storage identifier'),
-  content: z.enum(['iso', 'vztmpl']).describe('Upload content type'),
-  filename: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,213}$/).describe('Approved local basename; remote filename is generated'),
-  request_id: requestId,
-  expected_sha256: expectedSha256,
-}).strict();
-
-export type UploadToStorageInput = z.input<typeof uploadToStorageSchema>;
-
 // proxmox_download_url_to_storage - Download file from URL to storage
 export const downloadUrlToStorageSchema = z.object({
   node: z.string().min(1).describe('Node name'),
@@ -170,15 +151,12 @@ export const listFileRestoreSchema = z.object({
 
 export type ListFileRestoreInput = z.input<typeof listFileRestoreSchema>;
 
-// proxmox_download_file_restore - Download file from backup
+// proxmox_download_file_restore - Read a small text file from a backup
 export const downloadFileRestoreSchema = z.object({
   node: z.string().min(1).describe('Node name'),
   storage: z.string().min(1).describe('Storage identifier'),
   volume: z.string().min(1).max(1024).describe('PBS snapshot volume ID or name'),
-  filepath: restoreEntryId.describe('Opaque filepath from the PBS listing'),
-  request_id: requestId,
-  archive: z.enum(['zip', 'tar.zst']).optional().describe('Directory archive format (default zip)'),
-  expected_sha256: expectedSha256,
+  filepath: restoreEntryId.describe('Opaque filepath of a file from the PBS listing (not a directory)'),
 }).strict();
 
 export type DownloadFileRestoreInput = z.input<typeof downloadFileRestoreSchema>;
@@ -300,7 +278,6 @@ export const storageContentToolSchema = z.discriminatedUnion('action', [
     node: z.string().min(1).describe('Node name'),
     storage: z.string().min(1).describe('Storage identifier'),
   }),
-  uploadToStorageSchema.extend({ action: z.literal('upload') }),
   z.object({
     action: z.literal('download_url'),
     node: z.string().min(1).describe('Node name'),

@@ -370,7 +370,7 @@ Every old tool maps exactly to a new tool + parameters. No capabilities were rem
 | `proxmox_create_storage` | `proxmox_storage_config` | `action: 'create'` |
 | `proxmox_update_storage` | `proxmox_storage_config` | `action: 'update'` |
 | `proxmox_delete_storage` | `proxmox_storage_config` | `action: 'delete'` |
-| `proxmox_upload_to_storage` | `proxmox_storage_content` | `action: 'upload'` |
+| `proxmox_upload_to_storage` | `proxmox_storage_content` | `action: 'download_url'` (`upload` was removed in 1.4.0) |
 | `proxmox_download_url_to_storage` | `proxmox_storage_content` | `action: 'download_url'` |
 | `proxmox_list_storage_content` | `proxmox_storage_content` | `action: 'list'` |
 | `proxmox_delete_storage_content` | `proxmox_storage_content` | `action: 'delete'` |
