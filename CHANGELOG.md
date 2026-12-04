@@ -1,5 +1,38 @@
 # @bldg-7/proxmox-mcp
 
+## 1.4.0
+
+### Minor Changes
+
+- 8094632: Browse PBS backups and read small text files from them; remove the broken `upload` action
+
+  - `proxmox_file_restore` `list` now works with PBS: pass `filepath=/` for the root, then the opaque `filepath` values that a listing returns. It now requires `PROXMOX_ALLOW_ELEVATED=true`. `path` is kept as a deprecated alias.
+  - `proxmox_file_restore` `download` now returns the content of one UTF-8 text file, up to 64 KiB, in the tool response. It now requires `PROXMOX_ALLOW_ELEVATED=true`. Binary files, directories and larger files are refused; get those from the Proxmox web UI. Nothing is written to the disk of the MCP server. Before, `download` tried to parse the file as JSON and failed.
+  - `proxmox_storage_content` `upload` is removed. It sent only the file name and never the file content, so it never worked. Use `download_url` to let the node fetch an ISO or template from a URL, or upload a local file in the Proxmox web UI.
+
+- 125ca61: Check the SSH host key for `proxmox_lxc_exec` against `~/.ssh/known_hosts`, and redact secrets from diagnostics
+
+  **Action may be required if you use `PROXMOX_SSH_ENABLED=true`.** The server now checks the node's SSH host key against `~/.ssh/known_hosts` of the user that runs it, the same file the `ssh` command uses. If that user already connects to the node with `ssh`, nothing changes. Otherwise, connect once with `ssh` as that user and accept the key after you compare it with the node console. With SSH enabled, the server does not start when the file has no entry for the node.
+
+  `PROXMOX_SSH_HOST_KEY_FINGERPRINT` is removed. It never worked: it was compared against the wrong value and rejected every connection. Without it, the host key was not checked at all.
+
+  Other changes:
+
+  - `proxmox_node_info` `report` now requires `PROXMOX_ALLOW_ELEVATED=true`. The report is redacted and limited to 16,000 characters.
+  - Error responses and logs redact API tokens, passwords, private keys and similar fields, and error text is limited to 4,096 characters. Redaction is best effort.
+
+### Patch Changes
+
+- 125ca61: Fix tools that did not match the Proxmox API, found on a live cluster
+
+  - `proxmox_agent_exec`: send the command and `args` as one array, as PVE expects. `timeout` and `capture-output=false` now return a clear error instead of a PVE 400; read output with `operation=status`.
+  - `proxmox_apt` `versions`: read the capitalized PVE fields (`Package`, `Version`, `RunningKernel`, ...) and filter by `package` locally.
+  - `proxmox_node_task`: accept UPIDs from API tokens (`user@realm!token`), read task details from `/status`, and list active and archived tasks (`source=all`, with optional `limit`, `vmid`, `typefilter`).
+  - `proxmox_guest_pending`: show only real pending changes, with the current and pending values.
+  - `proxmox_agent_info` `ping`: no more `[object Object]` output.
+  - `proxmox_storage_config` `cluster_usage`: `node` is optional; per-node usage is no longer merged by storage name.
+  - VM list: CPU usage is no longer computed from memory.
+
 ## 1.3.0
 
 ### Minor Changes
